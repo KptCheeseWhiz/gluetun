@@ -13,24 +13,10 @@ import (
 func (u *Updater) FetchServers(ctx context.Context, minServers int) (
 	servers []models.Server, err error,
 ) {
-	switch {
-	case u.email == "":
-		return nil, fmt.Errorf("%w: email is empty", common.ErrCredentialsMissing)
-	case u.password == "":
-		return nil, fmt.Errorf("%w: password is empty", common.ErrCredentialsMissing)
+	if u.cookies == "" {
+		return nil, fmt.Errorf("%w: Proton VPN cookies are empty", common.ErrCredentialsMissing)
 	}
-
-	apiClient, err := newAPIClient(ctx, u.client)
-	if err != nil {
-		return nil, fmt.Errorf("creating API client: %w", err)
-	}
-
-	cookie, err := apiClient.authenticate(ctx, u.email, u.password)
-	if err != nil {
-		return nil, fmt.Errorf("authentifying with Proton: %w", err)
-	}
-
-	data, err := apiClient.fetchServers(ctx, cookie)
+	data, err := fetchServersWithRawAuth(ctx, u.client, u.cookies, u.uid, u.appVersion)
 	if err != nil {
 		return nil, fmt.Errorf("fetching logical servers: %w", err)
 	}

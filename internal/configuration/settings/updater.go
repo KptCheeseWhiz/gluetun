@@ -32,10 +32,13 @@ type Updater struct {
 	// Providers is the list of VPN service providers
 	// to update server information for.
 	Providers []string
-	// ProtonEmail is the email to authenticate with the Proton API.
-	ProtonEmail *string
-	// ProtonPassword is the password to authenticate with the Proton API.
-	ProtonPassword *string
+	// ProtonVPNCookies is the full Cookie header value for the Proton VPN API
+	// (e.g. from browser dev tools when calling account.protonvpn.com/api/vpn/logicals).
+	ProtonVPNCookies *string
+	// ProtonVPNUID is the x-pm-uid header value (e.g. ktbna3hsdgja6c4mi6e2anmpsrz5rlzi).
+	ProtonVPNUID *string
+	// ProtonVPNAppVersion is the x-pm-appversion header value (e.g. linux-vpn@4.14.0).
+	ProtonVPNAppVersion *string
 }
 
 func (u Updater) Validate() (err error) {
@@ -58,14 +61,8 @@ func (u Updater) Validate() (err error) {
 		}
 
 		if provider == providers.Protonvpn {
-			authenticatedAPI := *u.ProtonEmail != "" || *u.ProtonPassword != ""
-			if authenticatedAPI {
-				switch {
-				case *u.ProtonEmail == "":
-					return fmt.Errorf("%w", ErrUpdaterProtonEmailMissing)
-				case *u.ProtonPassword == "":
-					return fmt.Errorf("%w", ErrUpdaterProtonPasswordMissing)
-				}
+			if *u.ProtonVPNCookies == "" {
+				return fmt.Errorf("%w", ErrUpdaterProtonVPNCookiesMissing)
 			}
 		}
 	}
@@ -75,12 +72,13 @@ func (u Updater) Validate() (err error) {
 
 func (u *Updater) copy() (copied Updater) {
 	return Updater{
-		Period:         gosettings.CopyPointer(u.Period),
-		DNSAddress:     u.DNSAddress,
-		MinRatio:       u.MinRatio,
-		Providers:      gosettings.CopySlice(u.Providers),
-		ProtonEmail:    gosettings.CopyPointer(u.ProtonEmail),
-		ProtonPassword: gosettings.CopyPointer(u.ProtonPassword),
+		Period:              gosettings.CopyPointer(u.Period),
+		DNSAddress:          u.DNSAddress,
+		MinRatio:            u.MinRatio,
+		Providers:           gosettings.CopySlice(u.Providers),
+		ProtonVPNCookies:    gosettings.CopyPointer(u.ProtonVPNCookies),
+		ProtonVPNUID:        gosettings.CopyPointer(u.ProtonVPNUID),
+		ProtonVPNAppVersion: gosettings.CopyPointer(u.ProtonVPNAppVersion),
 	}
 }
 
@@ -92,8 +90,9 @@ func (u *Updater) overrideWith(other Updater) {
 	u.DNSAddress = gosettings.OverrideWithComparable(u.DNSAddress, other.DNSAddress)
 	u.MinRatio = gosettings.OverrideWithComparable(u.MinRatio, other.MinRatio)
 	u.Providers = gosettings.OverrideWithSlice(u.Providers, other.Providers)
-	u.ProtonEmail = gosettings.OverrideWithPointer(u.ProtonEmail, other.ProtonEmail)
-	u.ProtonPassword = gosettings.OverrideWithPointer(u.ProtonPassword, other.ProtonPassword)
+	u.ProtonVPNCookies = gosettings.OverrideWithPointer(u.ProtonVPNCookies, other.ProtonVPNCookies)
+	u.ProtonVPNUID = gosettings.OverrideWithPointer(u.ProtonVPNUID, other.ProtonVPNUID)
+	u.ProtonVPNAppVersion = gosettings.OverrideWithPointer(u.ProtonVPNAppVersion, other.ProtonVPNAppVersion)
 }
 
 func (u *Updater) SetDefaults(vpnProvider string) {
@@ -109,9 +108,10 @@ func (u *Updater) SetDefaults(vpnProvider string) {
 		u.Providers = []string{vpnProvider}
 	}
 
-	// Set these to empty strings to avoid nil pointer panics
-	u.ProtonEmail = gosettings.DefaultPointer(u.ProtonEmail, "")
-	u.ProtonPassword = gosettings.DefaultPointer(u.ProtonPassword, "")
+	// Set these to avoid nil panics
+	u.ProtonVPNCookies = gosettings.DefaultPointer(u.ProtonVPNCookies, "")
+	u.ProtonVPNUID = gosettings.DefaultPointer(u.ProtonVPNUID, "")
+	u.ProtonVPNAppVersion = gosettings.DefaultPointer(u.ProtonVPNAppVersion, "")
 }
 
 func (u Updater) String() string {
@@ -129,8 +129,9 @@ func (u Updater) toLinesNode() (node *gotree.Node) {
 	node.Appendf("Minimum ratio: %.1f", u.MinRatio)
 	node.Appendf("Providers to update: %s", strings.Join(u.Providers, ", "))
 	if slices.Contains(u.Providers, providers.Protonvpn) {
-		node.Appendf("Proton API email: %s", *u.ProtonEmail)
-		node.Appendf("Proton API password: %s", gosettings.ObfuscateKey(*u.ProtonPassword))
+		node.Appendf("Proton VPN API cookies: %s", gosettings.ObfuscateKey(*u.ProtonVPNCookies))
+		node.Appendf("Proton VPN API x-pm-uid: %s", gosettings.ObfuscateKey(*u.ProtonVPNUID))
+		node.Appendf("Proton VPN API x-pm-appversion: %s", *u.ProtonVPNAppVersion)
 	}
 
 	return node
@@ -154,15 +155,9 @@ func (u *Updater) read(r *reader.Reader) (err error) {
 
 	u.Providers = r.CSV("UPDATER_VPN_SERVICE_PROVIDERS")
 
-	u.ProtonEmail = r.Get("UPDATER_PROTONVPN_EMAIL")
-	if u.ProtonEmail == nil {
-		protonUsername := r.String("UPDATER_PROTONVPN_USERNAME", reader.IsRetro("UPDATER_PROTONVPN_EMAIL"))
-		if protonUsername != "" {
-			protonEmail := protonUsername + "@protonmail.com"
-			u.ProtonEmail = &protonEmail
-		}
-	}
-	u.ProtonPassword = r.Get("UPDATER_PROTONVPN_PASSWORD")
+	u.ProtonVPNCookies = r.Get("UPDATER_PROTONVPN_COOKIES")
+	u.ProtonVPNUID = r.Get("UPDATER_PROTONVPN_UID")
+	u.ProtonVPNAppVersion = r.Get("UPDATER_PROTONVPN_APPVERSION")
 
 	return nil
 }
